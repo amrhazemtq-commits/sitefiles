@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ضغط الفيديو — تجربة</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;background:#f3f4f8;color:#16182b;padding:14px 14px 48px}
+h1{font-size:19px;margin:8px 0 4px}
+h2{font-size:15px;margin:0 0 8px}
+.card{background:#fff;border-radius:16px;padding:14px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.07)}
+button{font:inherit;border:0;border-radius:12px;background:#5b52e0;color:#fff;padding:13px 16px;width:100%;margin-top:8px;cursor:pointer}
+button.sec{background:#eceefb;color:#2a2d52}
+button:disabled{opacity:.5}
+.muted{color:#6b6f8a;font-size:13px;line-height:1.5;margin:6px 0}
+.bar{height:10px;border-radius:6px;background:#e6e8f4;overflow:hidden;margin:10px 0 6px}
+.bar i{display:block;height:100%;width:0;background:#5b52e0;transition:width .25s}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td{padding:7px 0;border-bottom:1px solid #eef0f7}
+td:first-child{color:#6b6f8a}
+td:last-child{text-align:left;font-weight:600}
+tr:last-child td{border-bottom:0}
+select{width:100%;padding:11px;border-radius:10px;border:1px solid #d9dceb;font:inherit;margin-top:6px;background:#fff;color:inherit}
+video{width:100%;border-radius:12px;background:#000;margin-top:10px;max-height:46vh}
+.ok{color:#1a7f4b}.bad{color:#b03030}.warn{color:#9a6b00}
+a.dl{display:block;text-align:center;margin-top:10px;color:#5b52e0;font-size:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>ضغط الفيديو قبل الرفع</h1>
+<p class="muted">اختار فيديو من كاميرا الموبايل، والصفحة هتضغطه على الجهاز نفسه (من غير إنترنت) وتقولك الحجم قبل وبعد والوقت اللي أخده. مفيش رفع هنا خالص.</p>
+
+<div class="card">
+  <h2>1) الفيديو</h2>
+  <input id="file" type="file" accept="video/*" hidden>
+  <button id="pick">اختار فيديو من الجهاز</button>
+  <div id="srcInfo" hidden>
+    <table>
+      <tr><td>الاسم</td><td id="sName">-</td></tr>
+      <tr><td>الحجم</td><td id="sSize">-</td></tr>
+      <tr><td>الدقة</td><td id="sRes">-</td></tr>
+      <tr><td>المدة</td><td id="sDur">-</td></tr>
+    </table>
+  </div>
+</div>
+
+<div class="card" id="runCard" hidden>
+  <h2>2) الضغط</h2>
+  <label class="muted" for="preset">الجودة المطلوبة</label>
+  <select id="preset">
+    <option value="720">720p · حوالي 2 ميجابت (أسرع رفع)</option>
+    <option value="1080">1080p · حوالي 3.5 ميجابت (أوضح، رفع أطول)</option>
+  </select>
+  <p class="muted" id="caps"></p>
+  <button id="go">اضغط الفيديو</button>
+  <button id="cancel" class="sec" hidden>إلغاء</button>
+  <div id="progWrap" hidden>
+    <div class="bar"><i id="barFill"></i></div>
+    <p class="muted" id="progTxt"></p>
+    <video id="player" playsinline muted></video>
+  </div>
+  <p class="muted" id="warnLong" hidden></p>
+</div>
+
+<div class="card" id="outCard" hidden>
+  <h2>3) النتيجة</h2>
+  <table>
+    <tr><td>الحجم قبل</td><td id="oBefore">-</td></tr>
+    <tr><td>الحجم بعد</td><td id="oAfter">-</td></tr>
+    <tr><td>التوفير</td><td id="oSave">-</td></tr>
+    <tr><td>الدقة قبل</td><td id="oResBefore">-</td></tr>
+    <tr><td>الدقة بعد</td><td id="oResAfter">-</td></tr>
+    <tr><td>وقت الضغط</td><td id="oTime">-</td></tr>
+    <tr><td>المشفّر</td><td id="oCodec">-</td></tr>
+    <tr><td>الصوت</td><td id="oAudio">-</td></tr>
+    <tr><td>الطريقة</td><td id="oRung">-</td></tr>
+  </table>
+  <video id="outVid" controls playsinline hidden></video>
+  <a class="dl" id="outDl" download hidden>تنزيل النسخة المضغوطة</a>
+  <p class="muted" id="outNote"></p>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const fmt=b=>b>=1048576?(b/1048576).toFixed(1)+' ميجا':Math.round(b/1024)+' كيلو';
+const secs=s=>s<60?Math.round(s)+' ث':Math.floor(s/60)+' د '+(Math.round(s%60)?Math.round(s%60)+' ث':'');
+let S={file:null,srcUrl:null,w:0,h:0,dur:0,running:false,cancel:false};
+
+function codecList(){
+  const L=['video/webm;codecs=h264,opus','video/webm;codecs=vp8,opus','video/webm'];
+  return L.find(t=>{try{return MediaRecorder.isTypeSupported(t)}catch(e){return false}})||null;
+}
+const RUNG2=!/[?&]rung2=0/.test(location.search);
+function caps(){return {wc:!!(window.VideoEncoder&&window.VideoDecoder),r2:support()}}
+function support(){
+  if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream||!window.URL||!URL.createObjectURL)
+    return {ok:false,why:'المتصفح ده مش بيدعم الضغط جوه الصفحة. الملف هيرفع زي ما هو.'};
+  const mt=codecList();
+  if(!mt) return {ok:false,why:'مفيش مشفّر فيديو متاح في المتصفح ده. الملف هيرفع زي ما هو.'};
+  return {ok:true,mt};
+}
+
+$('#pick').onclick=()=>$('#file').click();
+$('#file').onchange=async e=>{
+  const f=e.target.files&&e.target.files[0]; if(!f) return;
+  S.file=f; if(S.srcUrl) URL.revokeObjectURL(S.srcUrl);
+  const m=await probe(f); S.srcUrl=m.url; S.w=m.w; S.h=m.h; S.dur=m.dur;
+  $('#sName').textContent=f.name||'فيديو';
+  $('#sSize').textContent=fmt(f.size);
+  $('#sRes').textContent=m.w?m.w+'×'+m.h:'غير معروف';
+  $('#sDur').textContent=m.dur?secs(m.dur):'غير معروفة';
+  $('#srcInfo').hidden=false;
+  $('#outCard').hidden=true;
+  const sup=support();
+  if(!sup.ok){ $('#runCard').hidden=true; $('#outCard').hidden=false;
+    $('#oBefore').textContent=fmt(f.size); $('#oAfter').textContent='—'; $('#oSave').textContent='—';
+    $('#oResBefore').textContent=m.w?m.w+'×'+m.h:'—'; $('#oResAfter').textContent='—';
+    $('#oTime').textContent='—'; $('#oCodec').textContent='—'; $('#oAudio').textContent='—'; $('#oRung').textContent='—';
+    $('#outNote').textContent=sup.why; $('#outNote').className='muted bad'; return }
+  $('#outNote').textContent=''; $('#runCard').hidden=false;
+  const c=caps();
+  $('#caps').textContent='WebCodecs: '+(c.wc?'متاح على الجهاز ده':'مش متاح')+' · الطريقة العامة (canvas + MediaRecorder): '+(RUNG2&&c.r2.ok?'متاحة':'مش متاحة')+'.';
+  $('#warnLong').hidden=!(m.dur>180);
+  if(m.dur>180) $('#warnLong').textContent='الفيديو '+secs(m.dur)+' — الضغط بيمشي بسرعة الفيديو نفسه، فالوقت المتوقع حوالي '+secs(m.dur)+'.';
+};
+
+function probe(file){
+  return new Promise(res=>{
+    const url=URL.createObjectURL(file); const v=document.createElement('video');
+    v.preload='metadata'; v.muted=true; v.src=url;
+    const done=o=>{v.removeAttribute('src');v.load&&v.load();res(Object.assign({url,w:0,h:0,dur:0},o))};
+    v.onloadedmetadata=()=>done({w:v.videoWidth,h:v.videoHeight,dur:isFinite(v.duration)?v.duration:0});
+    v.onerror=()=>done({});
+    setTimeout(()=>done({w:v.videoWidth||0,h:v.videoHeight||0,dur:isFinite(v.duration)?v.duration:0}),6000);
+  });
+}
+
+$('#cancel').onclick=()=>{S.cancel=true};
+
+$('#go').onclick=async()=>{
+  if(S.running||!S.file) return;
+  const sup=support();
+  if(!RUNG2||!sup.ok){ $('#outNote').textContent=sup.why||'الطريقة العامة متوقفة.'; $('#outNote').className='muted bad'; return }
+  const long=parseInt($('#preset').value,10)===1080?1920:1280;
+  const bps=parseInt($('#preset').value,10)===1080?3500000:2000000;
+  S.running=true; S.cancel=false;
+  $('#go').disabled=true; $('#cancel').hidden=false; $('#progWrap').hidden=false;
+  $('#outCard').hidden=true;
+  const t0=performance.now();
+  try{
+    const r=await transcode(S.file,long,bps,sup.mt,p=>{
+      $('#barFill').style.width=Math.round(p*100)+'%';
+      $('#progTxt').textContent='بيضغط… '+Math.round(p*100)+'% · '+((performance.now()-t0)/1000).toFixed(0)+' ث';
+    });
+    const ms=performance.now()-t0;
+    $('#barFill').style.width='100%';
+    $('#progTxt').textContent='خلص في '+secs(ms/1000);
+    showResult(r,ms);
+  }catch(err){
+    $('#outCard').hidden=false;
+    $('#oBefore').textContent=fmt(S.file.size); $('#oAfter').textContent='—'; $('#oSave').textContent='—';
+    $('#oResBefore').textContent=S.w?S.w+'×'+S.h:'—'; $('#oResAfter').textContent='—';
+    $('#oTime').textContent='—'; $('#oCodec').textContent='—'; $('#oAudio').textContent='—'; $('#oRung').textContent='—';
+    $('#outNote').textContent=(err&&err.message==='cancelled')?'اتلغى. الملف هيرفع زي ما هو.':'مش قادر يضغط الملف ده على الجهاز. الملف هيرفع زي ما هو.';
+    $('#outNote').className='muted warn';
+  }finally{
+    S.running=false; $('#go').disabled=false; $('#cancel').hidden=true;
+  }
+};
+
+function showResult(r,ms){
+  const before=S.file.size, after=r.blob.size;
+  $('#outCard').hidden=false;
+  $('#oBefore').textContent=fmt(before);
+  $('#oAfter').textContent=fmt(after);
+  const pct=Math.round((1-after/before)*100);
+  $('#oSave').textContent=pct>0?(pct+'% أصغر'):('أكبر '+Math.abs(pct)+'%');
+  $('#oSave').className=pct>0?'ok':'bad';
+  $('#oResBefore').textContent=S.w?S.w+'×'+S.h:'—';
+  $('#oResAfter').textContent=r.w+'×'+r.h;
+  $('#oTime').textContent=secs(ms/1000);
+  $('#oCodec').textContent=r.mime||'—';
+  $('#oAudio').textContent=r.audio?'محفوظ':'متشالش (الفيديو من غير صوت)';
+  $('#oRung').textContent='الضغط داخل الصفحة (canvas + MediaRecorder)';
+  const u=URL.createObjectURL(r.blob);
+  const v=$('#outVid'); v.src=u; v.hidden=false;
+  const a=$('#outDl'); a.href=u; a.download='compressed-'+r.w+'x'+r.h+'.'+(r.mime.indexOf('mp4')>=0?'mp4':'webm'); a.hidden=false;
+  $('#outNote').textContent='الملف ده لسه على الجهاز. مفيش رفع حصل. لو المشغّل هنا عرض 0:00 ده عادي — الملف بيتكتب وهو شغال، والفيديو نفسه بيشتغل.';
+  $('#outNote').className='muted';
+  window.__last={blob:r.blob,w:r.w,h:r.h,mime:r.mime,audio:r.audio,before:before};
+}
+
+function transcode(file,targetLong,bps,mt,onProgress){
+  return new Promise((resolve,reject)=>{
+    const url=URL.createObjectURL(file);
+    const v=document.createElement('video');
+    v.src=url; v.playsInline=true; v.setAttribute('playsinline',''); v.preload='auto';
+    const player=$('#player'); player.src=url;
+    const cleanup=()=>{try{clearInterval(drawT)}catch(e){}try{clearInterval(progT)}catch(e){}
+      try{stream.getTracks().forEach(t=>t.stop())}catch(e){}
+      try{actx&&actx.close()}catch(e){}
+      try{rec.state!=='inactive'&&rec.stop()}catch(e){}
+      setTimeout(()=>URL.revokeObjectURL(url),4000)};
+
+    let canvas,ctx,stream,rec,actx=null,audio=false,chunks=[],frames=0,done=false,drawT=null,progT=null;
+
+    const fail=e=>{if(done)return;done=true;cleanup();reject(e||new Error('fail'))};
+    const finish=()=>{if(done)return;done=true;clearInterval(drawT);clearInterval(progT);
+      try{if(rec&&rec.state!=='inactive')rec.stop();else fail(new Error('norec'))}catch(e){fail(e)}};
+
+    v.onerror=()=>fail(new Error('decode'));
+    v.onloadedmetadata=async()=>{
+      try{
+        const sw=v.videoWidth,sh=v.videoHeight;
+        if(!sw||!sh) return fail(new Error('decode'));
+        const sc=Math.min(1,targetLong/Math.max(sw,sh));
+        const W=Math.max(2,Math.round(sw*sc/2)*2), H=Math.max(2,Math.round(sh*sc/2)*2);
+        canvas=document.createElement('canvas'); canvas.width=W; canvas.height=H;
+        ctx=canvas.getContext('2d',{alpha:false});
+        stream=canvas.captureStream(0);
+        try{
+          actx=new (window.AudioContext||window.webkitAudioContext)();
+          await actx.resume();
+          const src=actx.createMediaElementSource(v);
+          const dest=actx.createMediaStreamDestination();
+          src.connect(dest); audio=true;
+          const at=dest.stream.getAudioTracks()[0]; if(at) stream.addTrack(at);
+        }catch(e){ audio=false }
+        rec=new MediaRecorder(stream,Object.assign({mimeType:mt},{videoBitsPerSecond:bps,audioBitsPerSecond:96000}));
+        rec.ondataavailable=e=>{e.data&&e.data.size&&chunks.push(e.data)};
+        rec.onerror=e=>fail(e.error||new Error('rec'));
+        rec.onstop=()=>{
+          const type=(rec.mimeType||mt).split(';')[0];
+          const blob=new Blob(chunks,{type});
+          cleanup();
+          if(!blob.size) return reject(new Error('empty'));
+          resolve({blob,w:W,h:H,mime:rec.mimeType||mt,audio,frames});
+        };
+        rec.start(1000);
+        const vt=stream.getVideoTracks()[0];
+        drawT=setInterval(()=>{
+          if(S.cancel){finish();return}
+          try{ctx.drawImage(v,0,0,W,H);frames++;if(vt&&vt.requestFrame)vt.requestFrame()}catch(e){}
+        },33);
+        progT=setInterval(()=>{
+          const d=isFinite(v.duration)&&v.duration?v.duration:S.dur||1;
+          onProgress(Math.max(0,Math.min(0.99,v.currentTime/d)));
+        },250);
+        v.onended=()=>setTimeout(finish,350);
+        try{ await v.play() }catch(e){ try{ v.muted=true; await v.play() }catch(e2){ return fail(new Error('play')) } }
+        player.play&&player.play().catch(()=>{});
+      }catch(e){ fail(e) }
+    };
+    v.load();
+  });
+}
+</script>
+</body>
+</html>
