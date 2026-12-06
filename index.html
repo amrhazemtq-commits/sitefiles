@@ -374,13 +374,14 @@ function renderLibCard(s){
   draw();
   return h('div',{class:'card'},h('h3',{},'مكتبة الموقع'),upBtn?h('div',{class:'row'},upBtn):null,box)}
 function pctOf(v){const fs=Object.values(v.up?.files||{});if(!v.bytes)return v.status==='sent'?100:0;return Math.min(100,Math.round(fs.reduce((a,s)=>a+(s.done?s.size:Math.max(s.off||0,s.live||0)),0)/v.bytes*100))}
-function modeTag(v){const fs=Object.values(v.up?.files||{});const bad=fs.find(s=>s.direct===false);return bad?' · مسار احتياطي (أبطأ)'+(bad.why?': '+bad.why:''):fs.some(s=>s.okDirect)?' · مباشر':''}
+function modeTag(v){const fs=Object.values(v.up?.files||{});const bad=fs.find(s=>s.direct===false);if(bad)return' · مسار احتياطي (أبطأ)'+(bad.why?': '+bad.why:'');if(fs.some(s=>s.okDirect))return' · مباشر';if(fs.some(s=>s.url))return' · مباشر';return''}
+function stage(t){S.stage=t||null;S.stageAt=Date.now();if(t&&!S.stageTick)S.stageTick=setInterval(updateBanner,1000);else if(!t&&S.stageTick){clearInterval(S.stageTick);S.stageTick=null}updateBanner()}
 function updateBanner(){
   const el=document.getElementById('upbar');if(!el)return;
   const q=S.visits.filter(v=>v.dir==='out'&&v.status==='queued');
   if(!q.length){el.hidden=true;return}
   const cur=q.find(v=>v.id===S.upv);el.hidden=false;
-  el.firstChild.textContent=S.pumping&&cur?`جاري إرسال التقرير... ${pctOf(cur)}%${modeTag(cur)}${q.length>1?` (و${q.length-1} بالانتظار)`:''}`:navigator.onLine?`${q.length} تقرير بانتظار الرفع${q[0].lastErr?' · آخر خطأ: '+q[0].lastErr:''}`:`${q.length} تقرير بانتظار الإنترنت، هيترفعوا تلقائيًا`}
+  el.firstChild.textContent=S.pumping&&cur?(S.stage?`${S.stage}... ${Math.round((Date.now()-S.stageAt)/1000)} ث`:`جاري إرسال التقرير... ${pctOf(cur)}%${modeTag(cur)}${q.length>1?` (و${q.length-1} بالانتظار)`:''}`):navigator.onLine?`${q.length} تقرير بانتظار الرفع${q[0].lastErr?' · آخر خطأ: '+q[0].lastErr:''}`:`${q.length} تقرير بانتظار الإنترنت، هيترفعوا تلقائيًا`}
 async function uploadVisitLegacy(v){
   v.up=v.up||{files:{}};
   const files=await dbFiles(v.id);
@@ -477,7 +478,7 @@ async function uploadVisit(v){
   const files=await dbFiles(v.id);const org=site(v.siteId)?.em||ORGS[v.org??site(v.siteId)?.org??0];
   if(!v.up.folder){
     const m=await visitPackage(v,files,'report');
-    const r=await gcall({action:'begin',reportId:v.id,org,secm:secM(v),section:secOf(v),maintName:v.maint?mlab(v.maint):'بدون تحديد',site:v.siteLabel,code:v.siteCode,tech:v.tech,at:v.at,origin:location.origin,nosess:directBad(),text:summaryText(v),json:JSON.stringify({...m,up:undefined}),files:files.map(f=>({key:v.id+':'+f.id,name:safeName(f.name),type:f.type,size:f.size}))},180000);
+    stage('جاري تجهيز مجلد التقرير على درايف');let r;try{r=await gcall({action:'begin',reportId:v.id,org,secm:secM(v),section:secOf(v),maintName:v.maint?mlab(v.maint):'بدون تحديد',site:v.siteLabel,code:v.siteCode,tech:v.tech,at:v.at,origin:location.origin,nosess:directBad(),text:summaryText(v),json:JSON.stringify({...m,up:undefined}),files:files.map(f=>({key:v.id+':'+f.id,name:safeName(f.name),type:f.type,size:f.size}))},180000)}finally{stage(null)}
     if(!r.ok){if(/unknown action/i.test(r.error||''))S.legacy=true;return uploadVisitLegacy(v)} /* أي مشكلة في التجهيز السريع: كمّل بالطريقة القديمة */
     v.up.folder=r.folder;v.up.text=true;v.up.v2=true;if(r.ver)try{localStorage.setItem('sf_srv',r.ver)}catch(e){}
     for(const f of files){const s=(r.sessions||{})[v.id+':'+f.id]||{};v.up.files[f.id]={size:f.size,off:s.next||0,key:v.id+':'+f.id,url:s.url||null,done:!!s.done,folder:r.folder,name:safeName(f.name),type:f.type}}
@@ -486,7 +487,7 @@ async function uploadVisit(v){
   const worker=async()=>{while(i<todo.length){const f=todo[i++];try{await uploadFile(v,{blob:f.blob,size:f.size,name:safeName(f.name),type:f.type},v.up.files[f.id])}catch(e){if(e.restart){delete v.up.files[f.id];v.up.v2=false;await saveVisit(v)}throw e}await saveVisit(v);updateBanner()}};
   const rs=await Promise.allSettled(Array.from({length:Math.min(PAR,todo.length)},worker));
   const bad=rs.find(x=>x.status==='rejected');if(bad)throw bad.reason;
-  if(!v.up.logged){const r=await gcall({action:'done',folder:v.up.folder,org,site:v.siteLabel,code:v.siteCode,tech:v.tech,at:v.at,count:files.length,bytes:v.bytes||0,maint:v.maint||0,reportId:v.id});if(!r.ok)throw new Error(r.error||'فشل تسجيل التقرير');v.up.logged=true;await saveVisit(v)}
+  if(!v.up.logged){stage('جاري تسجيل التقرير على درايف');let r;try{r=await gcall({action:'done',folder:v.up.folder,org,site:v.siteLabel,code:v.siteCode,tech:v.tech,at:v.at,count:files.length,bytes:v.bytes||0,maint:v.maint||0,reportId:v.id})}finally{stage(null)};if(!r.ok)throw new Error(r.error||'فشل تسجيل التقرير');v.up.logged=true;await saveVisit(v)}
   v.status='sent';v.sentAt=Date.now();v.lastErr='';v.purged=true;await saveVisit(v);
   for(const f of files)await dbDel('blobs',f.id)}
 async function pump(){
@@ -501,19 +502,19 @@ async function queueVisit(v){v.status='queued';v.queuedAt=Date.now();v.lastErr='
 async function recVideo(s,done){
   if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){toast('التسجيل داخل التطبيق غير مدعوم هنا. استخدم "فيديو الكاميرا".');return}
   if(S.rec){toast('فيه تسجيل شغال');return}
-  let stream;try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24}},audio:true})}catch(e){toast('الكاميرا أو الميكروفون غير متاحين (الإذن؟)');return}
+  let stream;try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},frameRate:{ideal:24}},audio:{channelCount:1,sampleRate:48000,echoCancellation:false,noiseSuppression:false,autoGainControl:true}})}catch(e){toast('الكاميرا أو الميكروفون غير متاحين (الإذن؟)');return}
   const vid=h('video',{autoplay:true,muted:true,playsinline:true,style:'width:100%;border-radius:12px;background:#000;max-height:50vh'});vid.srcObject=stream;
-  const mt=['video/webm;codecs=h264,opus','video/webm;codecs=vp8,opus','video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'';
+  const mt=['video/webm;codecs=h264,opus','video/webm;codecs=vp8,opus','video/webm'].find(t=>MediaRecorder.isTypeSupported(t))||'';
   const st=h('p',{class:'status'},'جاهز. الجودة 720p عشان الرفع يكون سريع.');let rec=null,chunks=[],tick=null,t0=0;
   const ov=h('div',{class:'ov'});const end=()=>{clearInterval(tick);stream.getTracks().forEach(t=>t.stop());S.rec=null;ov.remove()};
   const bStart=h('button',{onclick:()=>{
     if(rec){rec.stop();return}
-    rec=new MediaRecorder(stream,{...(mt?{mimeType:mt}:{}),videoBitsPerSecond:1500000,audioBitsPerSecond:64000});chunks=[];
+    rec=new MediaRecorder(stream,{...(mt?{mimeType:mt}:{}),videoBitsPerSecond:2000000,audioBitsPerSecond:96000});chunks=[];
     rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
-    rec.onstop=async()=>{const type=(rec.mimeType||mt||'video/webm').split(';')[0];const f=new File([new Blob(chunks,{type})],`video-${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}.${type.includes('mp4')?'mp4':'webm'}`,{type});end();
+    rec.onstop=async()=>{try{rec.__wl&&rec.__wl.release()}catch(e){}const type=(rec.mimeType||mt||'video/webm').split(';')[0];const f=new File([new Blob(chunks,{type})],`video-${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}.${type.includes('mp4')?'mp4':'webm'}`,{type});end();
       try{await addFiles(s,[f]);toast('تم حفظ الفيديو ('+fmtSize(f.size)+')')}catch(e){toast('تعذر الحفظ')}done()};
-    S.rec=rec;rec.start(1000);t0=Date.now();bStart.textContent='إيقاف وحفظ';
-    tick=setInterval(()=>{const sec=Math.floor((Date.now()-t0)/1000);st.textContent=`بيسجّل ${sec} ث · حوالي ${fmtSize(sec*195000)}`;if(sec>=300)rec.stop()},500)}},'ابدأ التسجيل');
+    S.rec=rec;rec.start(1000);t0=Date.now();try{navigator.wakeLock?.request('screen').then(w=>{rec.__wl=w}).catch(()=>{})}catch(e){};bStart.textContent='إيقاف وحفظ';
+    tick=setInterval(()=>{const sec=Math.floor((Date.now()-t0)/1000);st.textContent=`بيسجّل ${sec} ث · حوالي ${fmtSize(sec*262000)}`;if(sec>=180)rec.stop()},500)}},'ابدأ التسجيل');
   const bCancel=h('button',{class:'sec',onclick:()=>{if(rec&&rec.state!=='inactive'){rec.onstop=null;rec.stop()}end()}},'إلغاء');
   ov.append(h('div',{class:'box'},h('h3',{},'تسجيل فيديو'),vid,st,h('div',{class:'row'},bStart,bCancel)));document.body.append(ov)}
 
