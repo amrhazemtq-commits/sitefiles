@@ -912,11 +912,11 @@ function renderSite(){
     h('div',{class:'card'},h('h3',{},'الموقع الجغرافي'),gpsInfo,gpsSt,h('div',{class:'row'},btnGps,btnMap,btnRm)),
     h('div',{class:'card'},h('h3',{},'ملفات الزيارة'),h('label',{},'نوع الصيانة'),maint,
       h('div',{class:'row'},h('button',{onclick:()=>pick('image/*',true)},ico('camera'),'تصوير'),h('button',{class:'sec',onclick:()=>pick('video/*',true)},ico('video'),'فيديو الكاميرا'),h('button',{class:'sec',onclick:()=>pick('image/*,video/*,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.txt')},ico('image'),'من الهاتف'),btnRec),
-      h('p',{class:'muted'},'فيديو الكاميرا بيترفع بعد الضغط: كل دقيقة حوالي '+fmtSize(estBytes(60))+' · الرفع حوالي '+upText(estBytes(60))+' للدقيقة.'),fcount,filesBox),
+      fcount,filesBox),
     noteCard,cmtCard,
     h('div',{class:'card'},h('h3',{},'الإرسال'),S.cfg?null:h('p',{class:'muted'},'الرفع مش مفعّل لسه، كلّم المدير.'),h('div',{class:'row'},btnSend)),
     renderLibCard(s),
-    hist.length?h('div',{class:'card'},h('h3',{},'الزيارات السابقة'),...hist.map(v=>h('button',{class:'site',onclick:()=>go('visit',{visitId:v.id})},h('strong',{},(v.dir==='in'?'وارد من '+(v.tech||'فني'):v.status==='queued'?'بانتظار الرفع':'مُرسل')+' · '+fmtDate(v.sentAt||v.receivedAt||v.at)),h('span',{class:'muted'},`${v.fileCount||0} ملف${v.maint?' · صيانة '+mlab(v.maint):''}${v.status==='queued'?' · '+pctOf(v)+'%':''}${cmtOf(cmtKey(v)).length?' · 💬 '+cmtOf(cmtKey(v)).length:''}`)))):null);
+    hist.length&&S.role==='manager'?h('div',{class:'card'},h('h3',{},'الزيارات السابقة'),...hist.map(v=>h('button',{class:'site',onclick:()=>go('visit',{visitId:v.id})},h('strong',{},(v.dir==='in'?'وارد من '+(v.tech||'فني'):v.status==='queued'?'بانتظار الرفع':'مُرسل')+' · '+fmtDate(v.sentAt||v.receivedAt||v.at)),h('span',{class:'muted'},`${v.fileCount||0} ملف${v.maint?' · صيانة '+mlab(v.maint):''}${v.status==='queued'?' · '+pctOf(v)+'%':''}${cmtOf(cmtKey(v)).length?' · 💬 '+cmtOf(cmtKey(v)).length:''}`)))):null);
   drawFiles();return node}
 
 /* ----- visit view (history / inbox) ----- */
